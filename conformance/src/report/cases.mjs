@@ -31,6 +31,7 @@ const FIXTURES = fileURLToPath(new URL('../../fixtures/', import.meta.url));
 const optional = async (rel) => import(new URL(rel, import.meta.url)).catch(() => ({}));
 const PATHS_PLAN = await optional('../suite/rules-document-paths-observe.mjs');
 const BINDING_ERRORS_PLAN = await optional('../suite/rules-binding-errors-observe.mjs');
+const MAP_GET_PLAN = await optional('../suite/rules-map-get-observe.mjs');
 const NATIVE_PLAN = await optional('../suite/storage-native-clients-observe.mjs');
 const MAX = 140;
 
@@ -1372,6 +1373,47 @@ function rulesBindingErrors() {
   );
 }
 
+function rulesMapGet() {
+  const dir = 'rules-map-get-v1';
+  const fixture = readJson(`${dir}/fixture.json`);
+  // Each row allows one request only if an expression holds; the capture's
+  // shared plan names the request and the expression.
+  const planned = new Map((MAP_GET_PLAN.rows?.() ?? []).map((row) => [row.id, row]));
+  const SCENARIOS = {
+    string: 'A key that is a string',
+    path: 'A key that is a list of keys',
+    fails: 'When get() is an error',
+    resource: 'A path into the document',
+    'signed-out': 'get() on request.auth, signed out',
+    auth: 'A path into request.auth',
+    list: 'A path under allow list',
+    query: 'A path under allow list, with a filter',
+  };
+  const items = Object.entries(fixture.answers).map(([id, answer]) => {
+    const row = planned.get(id);
+    const target = row?.where ? `${row.target} where ${row.where[0]} == ${row.where[1]}` : row?.target;
+    return {
+      id,
+      scenario: SCENARIOS[id.split('/')[0]] ?? 'get() with a list of keys',
+      title: id,
+      request: row
+        ? `${row.signedIn ? 'signed-in' : 'signed-out'} ${row.method} ${target}: ${row.expression}`
+        : `request allowed only if: ${id.replace(/[-/]/g, ' ')}`,
+      answer: answer.status === 403 ? '403 (expression false or an error)' : `${answer.status} (expression held)`,
+    };
+  });
+  addSet(
+    {
+      id: dir,
+      service: 'firestore-rules',
+      area: 'get(key, default) on a rules map with a list of keys',
+      reference: official('Firestore emulator (Java)', fixture.oracle.firestore),
+      recordedAt: day(fixture.capturedAt),
+    },
+    items,
+  );
+}
+
 function rulesUnitTesting() {
   const dir = 'rules-unit-testing-v1';
   skip(dir, 'rules and exported test files', 'the 31 tests run live against both targets; no answer is recorded in the fixture');
@@ -2114,6 +2156,7 @@ function build() {
   attempt(() => ruleBindings());
   attempt(() => rulesDocumentPaths());
   attempt(() => rulesBindingErrors());
+  attempt(() => rulesMapGet());
   attempt(() => rulesUnitTesting());
   attempt(() => developerToolsCoverage());
   attempt(() => developerToolsCompileErrors());
