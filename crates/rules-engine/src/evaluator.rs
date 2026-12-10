@@ -923,20 +923,37 @@ impl<'a, 'observer, A: DocumentAccess + ?Sized> Evaluator<'a, 'observer, A> {
     /// `get(key, default)` on a query's document data. The official emulator
     /// reads a field that the query's filters constrain (a filter on the
     /// field or on one inside it) and answers the default for any other field.
+    /// A key that is a list is a path, read one key at a time the same way
+    /// (rules-map-get-v1).
     fn query_get(
         &mut self,
         receiver: EvalValue,
         arguments: Vec<EvalValue>,
     ) -> Result<EvalValue, RuntimeError> {
         let [key, default] = exact_arguments::<2>("get", arguments)?;
-        let EvalValue::Data(Value::String(key)) = key else {
-            return Ok(EvalValue::Unknown);
+        let path = match key {
+            EvalValue::Data(Value::String(key)) => vec![key],
+            key @ EvalValue::Data(Value::List(_)) => get_path(key)?,
+            _ => return Ok(EvalValue::Unknown),
         };
-        if self.query_names(&receiver, &key).unwrap_or(false) {
-            self.field(receiver, &key)
-        } else {
-            Ok(EvalValue::Data(default.into_data()?))
+        let mut current = receiver;
+        for (depth, key) in path.iter().enumerate() {
+            match self.query_names(&current, key) {
+                Some(true) => current = self.field(current, key)?,
+                Some(false) => return Ok(EvalValue::Data(default.into_data()?)),
+                // An equality filter gave the field a value, and the rest of
+                // the path reads it as it would any other.
+                None => {
+                    return match current {
+                        EvalValue::Data(value) => Ok(EvalValue::Data(
+                            value_at(value, &path[depth..]).unwrap_or(default.into_data()?),
+                        )),
+                        _ => Ok(EvalValue::Unknown),
+                    };
+                }
+            }
         }
+        Ok(current)
     }
 
     /// Whether the query's branch names `key` in `receiver`, a query's
@@ -1766,6 +1783,38 @@ fn data_string(value: EvalValue) -> Result<String, RuntimeError> {
     }
 }
 
+/// The key of `get(key, default)` as a path: a string is one key, and a list
+/// of strings is a key for each map on the way in. A list holding anything
+/// else is an error wherever the path would have ended (rules-map-get-v1).
+fn get_path(key: EvalValue) -> Result<Vec<String>, RuntimeError> {
+    let expected = || RuntimeError::new("expected a string or a list of strings as the key");
+    match key {
+        EvalValue::Data(Value::String(key)) => Ok(vec![key]),
+        EvalValue::Data(Value::List(keys)) => keys
+            .into_iter()
+            .map(|key| match key {
+                Value::String(key) => Ok(key),
+                _ => Err(expected()),
+            })
+            .collect(),
+        _ => Err(expected()),
+    }
+}
+
+/// The value `path` leads to from `value`, each key read from a map: `None`
+/// where a key is absent or is asked of a value that is not a map. The empty
+/// path is the value itself.
+fn value_at(value: Value, path: &[String]) -> Option<Value> {
+    let mut current = value;
+    for key in path {
+        let Value::Map(mut map) = current else {
+            return None;
+        };
+        current = map.remove(key)?;
+    }
+    Some(current)
+}
+
 fn data_path(value: EvalValue) -> Result<String, RuntimeError> {
     match value {
         EvalValue::Data(Value::Path(value)) => Ok(value),
@@ -2471,9 +2520,10 @@ fn map_method(
         }
         "get" => {
             let [key, default] = exact_arguments::<2>(name, arguments)?;
-            let key = data_string(key)?;
+            let path = get_path(key)?;
+            let default = default.into_data()?;
             Ok(EvalValue::Data(
-                value.get(&key).cloned().unwrap_or(default.into_data()?),
+                value_at(Value::Map(value), &path).unwrap_or(default),
             ))
         }
         "diff" => {

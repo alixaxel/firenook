@@ -135,6 +135,12 @@ and expressions count. `get()` and `getAfter()` of a missing document are
 `null`. Up to `0.2.7` such an argument or `let` value denied the request
 where it was written, and `get()` of a missing document was an error.
 
+`get(key, default)` on a rules map takes a list of keys as a path into nested
+maps, as on the official emulator
+(`conformance/fixtures/rules-map-get-v1`): `request.auth.get(['token',
+'role'], null)` reads a claim, and a path that leads nowhere answers the
+default. Up to `0.2.7` a list key was an error, which denied the request.
+
 Rules that nest one expression too deep do not compile, as in production: a
 node 100 levels down (99 `&&` terms of `request.auth.token.n >= k`, or 100
 `true` terms) is refused with production's `Expression is too complex to

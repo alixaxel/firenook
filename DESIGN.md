@@ -1116,6 +1116,23 @@ of Firestore rules, and no Storage capture has such a case.
 `storage-rules-v1` records that reading `.data` of one fails, which either reading
 gives, and nothing records what the call alone answers there.
 
+### A list of keys given to `get` on a rules map
+
+`get(key, default)` on a map takes a string, one key, or a list of strings, a path
+with a key for each map on the way in, as the official runtime does in
+`rules-map-get-v1`: `request.auth.get(['token', 'role'], null)` reads a claim and
+is `null` without it. A path answers the default where a key is absent or is asked
+of a value that is not a map, the empty path is the map itself, and a string key is
+never split at its dots. A key of any other type, or a path holding one, is an error
+wherever the path would have ended. `request.auth` is such a map, of `uid` and
+`token`, and signed out it is `null`, which has no `get`.
+
+A query's rules read no document, so there a path is followed one key at a time
+through the fields the query's filters constrain, as a string key is: a path to a
+filtered field, or to a map holding one, reads it, and any other is the default.
+Storage rules run on the same evaluator and take a path the same way; the capture
+is of Firestore rules.
+
 ### How deep one rules expression may nest
 
 Production's Rules compiler refuses an expression once a node of it sits 100
