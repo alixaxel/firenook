@@ -30,6 +30,7 @@ const FIXTURES = fileURLToPath(new URL('../../fixtures/', import.meta.url));
 // the ids stand in.
 const optional = async (rel) => import(new URL(rel, import.meta.url)).catch(() => ({}));
 const PATHS_PLAN = await optional('../suite/rules-document-paths-observe.mjs');
+const BINDING_ERRORS_PLAN = await optional('../suite/rules-binding-errors-observe.mjs');
 const NATIVE_PLAN = await optional('../suite/storage-native-clients-observe.mjs');
 const MAX = 140;
 
@@ -1326,6 +1327,51 @@ function rulesDocumentPaths() {
   );
 }
 
+function rulesBindingErrors() {
+  const dir = 'rules-binding-errors-v1';
+  const fixture = readJson(`${dir}/fixture.json`);
+  // Each row allows one signed-out request only if an expression holds; the
+  // capture's shared plan names the request and the expression.
+  const planned = new Map((BINDING_ERRORS_PLAN.rows?.() ?? []).map((row) => [row.id, row]));
+  const SCENARIOS = {
+    argument: 'An error in a function argument',
+    let: 'An error in a let value',
+    inline: 'The same errors where no function binds them',
+    scope: 'The scope an argument is evaluated in',
+    missing: 'get() of a missing document',
+    'missing-resource': 'resource of a missing document',
+    access: 'Document reads in an unused argument or let value',
+    budget: 'What an argument and a let cost of the expression limit',
+    list: 'Bound errors under allow list',
+    create: 'Bound errors under allow create',
+  };
+  const items = Object.entries(fixture.answers).map(([id, answer]) => {
+    const row = planned.get(id);
+    return {
+      id,
+      scenario: SCENARIOS[id.split('/')[0]] ?? 'Errors bound by a rules function',
+      title: id,
+      request: row ? `${row.method} ${row.target}: ${row.expression}` : `signed-out request allowed only if: ${id.replace(/[-/]/g, ' ')}`,
+      answer:
+        answer.status === 403
+          ? '403 (expression false or an error)'
+          : answer.status === 404
+            ? '404 (expression held; the document is missing)'
+            : `${answer.status} (expression held)`,
+    };
+  });
+  addSet(
+    {
+      id: dir,
+      service: 'firestore-rules',
+      area: 'Errors bound by a rules function, and get() of a missing document',
+      reference: official('Firestore emulator (Java)', fixture.oracle.firestore),
+      recordedAt: day(fixture.capturedAt),
+    },
+    items,
+  );
+}
+
 function rulesUnitTesting() {
   const dir = 'rules-unit-testing-v1';
   skip(dir, 'rules and exported test files', 'the 31 tests run live against both targets; no answer is recorded in the fixture');
@@ -2067,6 +2113,7 @@ function build() {
   attempt(() => requestIdentity());
   attempt(() => ruleBindings());
   attempt(() => rulesDocumentPaths());
+  attempt(() => rulesBindingErrors());
   attempt(() => rulesUnitTesting());
   attempt(() => developerToolsCoverage());
   attempt(() => developerToolsCompileErrors());
