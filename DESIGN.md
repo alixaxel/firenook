@@ -1092,6 +1092,30 @@ A document's name reaches rules without its project, the form the store keeps be
 for the wire. Under Storage, `firestore.get(...).__name__` keeps the project, as
 `storage-rules-v1` records.
 
+### Errors bound to a name in rules
+
+The argument of a user function and the value of a `let` are evaluated where they
+are written, and one that fails is bound with its error, which is raised where the
+function reads the name, as the official runtime does in `rules-binding-errors-v1`.
+So `allowed(get(path).data.owner)` is not denied by a missing document when
+`allowed` has a branch that decides it without reading the owner. The scope a
+name lives in therefore maps it to a value or an error (`Environment` in
+`evaluator.rs`); nothing else holds an error back, a list element, a map value and
+a built-in's argument included.
+
+This is not lazy evaluation, and the capture says so: an unused argument's document
+reads count towards a request's ten, and its expressions towards the 1000, each
+`let` costing one more than its value. Running out of expressions fails the request
+whoever would have read the value, because every later step is charged too.
+Storage rules run on the same evaluator and bind errors the same way; the capture is
+of Firestore rules, and no Storage capture has such a case.
+
+`get()` and `getAfter()` of a missing document are null, like `resource` of one, so
+`get(path) == null` holds and reading a field of it is the error. Under Storage,
+`firestore.get` of a missing document is left an error at the call:
+`storage-rules-v1` records that reading `.data` of one fails, which either reading
+gives, and nothing records what the call alone answers there.
+
 ### How deep one rules expression may nest
 
 Production's Rules compiler refuses an expression once a node of it sits 100
